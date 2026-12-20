@@ -406,7 +406,6 @@ rag_engine.py
 <img width="1261" height="940" alt="Screenshot from 2026-03-18 10-50-25" src="https://github.com/user-attachments/assets/3c3128af-a32a-4b53-8287-a1b2c1a877a6" />
 
 
-//Updates from cyber team(Author- Hriday):
 1. fake_filesystem.py
 Expanded the fake Linux filesystem to resemble a realistic enterprise server.
 Added multiple directories such as /bin, /boot, /opt, /usr, /var/log, and backup locations.
@@ -458,7 +457,7 @@ Maintained compatibility with the existing project structure while providing a s
 
 ---
 
-//Updates from AI & UI integration team (Author- Vidit):
+//Updates for AI & UI integration 
 1. **Integrated React Dashboard (`UIprogress/dashboard-integrated`)**
    - Designed a comprehensive modern frontend using React, TypeScript, and Vite.
    - Features real-time event logs, active sessions list, geographic severity visualization map, and detailed command execution timelines.
