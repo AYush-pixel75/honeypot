@@ -37,6 +37,312 @@
 | Run server   | `npm run dev`                     |
 
 ---
+# 🍯 Honey — AI-Powered SSH Honeypot & Threat Analysis Platform
+
+Honey is a research and demonstration platform combining an SSH honeypot, simulated Linux environment, AI-assisted command analysis, session tracking, and a React dashboard.
+
+> **Safety:** Run Honey only on your own computer or an isolated lab network. Do not expose honeypot ports to the public internet. Attacker-supplied commands must remain simulated and must never execute on the host operating system.
+
+## 1. Project structure
+
+```text
+Honey-Project/
+├── honey-ai/                         # AI backend
+│   ├── api_server.py
+│   ├── rag_engine.py
+│   ├── config.py
+│   └── .env.example
+├── honey-core/                       # SSH honeypot and dashboard API
+│   ├── server.py
+│   ├── dashboard_api.py
+│   ├── session_manager.py
+│   ├── requirements.txt
+│   └── logs/
+├── UIprogress/
+│   └── dashboard-integrated/         # React + Vite dashboard
+├── README.md
+├── evaluation_report.md
+└── Project Documentation.odt
+```
+
+## 2. Prerequisites
+
+Install:
+- Python 3.10 or newer (the development machine used Python 3.13).
+- Node.js LTS and npm.
+- Ncat (optional, for a local TCP test; commonly included with Nmap).
+
+Check in PowerShell:
+
+```powershell
+python --version
+node --version
+npm.cmd --version
+```
+
+If PowerShell blocks `npm.ps1`, use `npm.cmd` as shown below. You do not need to weaken the system execution policy.
+
+## 3. First-time setup
+
+Open PowerShell in the `Honey-Project` root directory.
+
+### 3.1 Honey AI backend
+
+```powershell
+cd honey-ai
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install --upgrade pip
+.\venv\Scripts\python.exe -m pip install fastapi uvicorn pydantic httpx numpy faiss-cpu python-dotenv
+Copy-Item .env.example .env
+notepad .env
+```
+
+In `.env`, set your own key:
+
+```env
+GROQ_API_KEY=put_your_own_key_here
+```
+
+Save the file, then return to the project root:
+
+```powershell
+cd ..
+```
+
+**Note:** This project copy does not include `honey-ai/requirements.txt`. The explicit installation command above installs the packages identified from the backend imports.
+
+### 3.2 Honey Core
+
+```powershell
+cd honey-core
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install --upgrade pip
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+cd ..
+```
+
+### 3.3 React dashboard
+
+```powershell
+cd UIprogress\dashboard-integrated
+npm.cmd install
+cd ..\..
+```
+
+## 4. Start the complete system
+
+Start each service in its **own PowerShell terminal**. Keep all terminals open while using the dashboard.
+
+### Terminal 1 — Honey AI backend
+
+From the project root:
+
+```powershell
+cd honey-ai
+.\venv\Scripts\python.exe api_server.py
+```
+
+The tested setup reported port **5000**. Check it from another terminal:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:5000/health
+```
+
+Expected response:
+
+```text
+status
+------
+AI Backend Running
+```
+
+### Terminal 2 — Honey Core SSH honeypot
+
+From the project root:
+
+```powershell
+cd honey-core
+.\venv\Scripts\python.exe server.py
+```
+
+The tested setup reported the SSH honeypot listening on **TCP port 2222**.
+
+### Terminal 3 — Dashboard API
+
+From the project root:
+
+```powershell
+cd honey-core
+.\venv\Scripts\python.exe dashboard_api.py
+```
+
+The tested setup used **port 8000**. Test it with:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/monitoring
+```
+
+### Terminal 4 — React dashboard
+
+From the project root:
+
+```powershell
+cd UIprogress\dashboard-integrated
+npm.cmd run dev
+```
+
+Open the local URL printed by Vite. The development setup used:
+
+**http://localhost:5173/**
+
+## 5. Test the local honeypot
+
+Only test from your own computer or an isolated lab machine.
+
+Check the listener:
+
+```powershell
+Test-NetConnection 127.0.0.1 -Port 2222
+```
+
+A successful local TCP check reports:
+
+```text
+TcpTestSucceeded : True
+```
+
+If Ncat is installed, connect locally:
+
+```powershell
+ncat 127.0.0.1 2222
+```
+
+Try harmless simulated commands:
+
+```text
+whoami
+pwd
+ls
+ps
+```
+
+Check the Honey Core terminal for the connection and commands. Then check the dashboard's Sessions and Monitoring pages for the corresponding session and events.
+
+> A successful TCP connection alone does not prove end-to-end event collection. Verify the server logs and dashboard records too.
+
+## 6. Service and port reference
+
+| Component | Entry point | Port observed | Purpose |
+|---|---|---:|---|
+| Honey AI | `honey-ai/api_server.py` | 5000 | AI processing API |
+| Honey Core | `honey-core/server.py` | 2222 | Simulated SSH honeypot |
+| Dashboard API | `honey-core/dashboard_api.py` | 8000 | Monitoring and session data |
+| Honey UI | `UIprogress/dashboard-integrated` | 5173 | React/Vite dashboard |
+
+Ports may differ if configuration changes. Use the port printed by the service and check the dashboard proxy configuration if the UI cannot reach an API.
+
+## 7. Troubleshooting
+
+### `requirements.txt` not found in `honey-ai`
+
+This project copy does not include `honey-ai/requirements.txt`. Use the explicit package installation command in section 3.1.
+
+### `npm` is not recognized or `npm.ps1` is blocked
+
+Check:
+
+```powershell
+node --version
+npm.cmd --version
+```
+
+Use `npm.cmd install` and `npm.cmd run dev`. If Node.js was installed while VS Code was open, close and reopen VS Code so its PATH is refreshed.
+
+### Dashboard shows connection errors
+
+Confirm all four services are running in separate terminals:
+1. Honey AI on port 5000.
+2. Honey Core on port 2222.
+3. Dashboard API on port 8000.
+4. Vite dashboard on port 5173.
+
+Test the APIs:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:5000/health
+Invoke-RestMethod http://127.0.0.1:8000/api/monitoring
+```
+
+Review the terminal for the service reporting an error. A loaded webpage alone does not prove live data is connected.
+
+### Honey Core accepts a connection and then closes it
+
+Read the Honey Core terminal traceback. Session creation errors must be fixed before sessions can be recorded. If `test_session_manager.py` exists, run:
+
+```powershell
+cd honey-core
+.\venv\Scripts\python.exe -m unittest test_session_manager -v
+```
+
+### Port already in use
+
+Check the relevant ports:
+
+```powershell
+Get-NetTCPConnection -LocalPort 5000,8000,2222,5173 -State Listen -ErrorAction SilentlyContinue
+```
+
+Stop only a process you own and started for this project. Do not terminate unfamiliar processes.
+
+## 8. Security and configuration
+
+- Keep `.env` files, API keys, tokens, webhook URLs, and passwords out of Git.
+- Use `.env.example` to document variable names without real values.
+- Rotate credentials that were accidentally committed or shared.
+- Do not place live payment credentials or private webhooks in a public repository.
+- Keep the honeypot on localhost or an isolated lab network.
+- Do not expose port 2222 or other honeypot listeners directly to the public internet.
+- Never execute attacker-supplied commands on the host operating system.
+- Review logs before sharing them; they may contain IP addresses and submitted command text.
+
+## 9. Stop the system
+
+In each service terminal, press:
+
+```text
+Ctrl + C
+```
+
+Stop Honey AI, Honey Core, Dashboard API, and the Vite dashboard individually.
+
+## 10. Main features
+
+- SSH honeypot with a simulated Linux filesystem.
+- Session tracking and command history.
+- Rule-based attack classification and threat scoring.
+- Simulated process and network information.
+- AI-assisted response generation through Honey AI.
+- Backend health monitoring and fallback responses.
+- Dashboard views for monitoring, sessions, threats, and AI intelligence.
+- Structured session and event logging.
+
+## 11. Development verification notes
+
+During the development session, the following checks were reported:
+- Honey AI health endpoint responded on port 5000.
+- Honey Core listened on port 2222.
+- Dashboard API returned monitoring data on port 8000.
+- React/Vite dashboard loaded on port 5173.
+- A local Ncat connection created a session after a SessionManager initialization fix.
+- Six SessionManager unit tests were reported passing.
+
+These are development-session results, not a guarantee that every fresh installation will run without configuration. Follow this guide and verify each service independently.
+
+## 12. Project purpose
+
+Honey is intended for cybersecurity education, controlled honeypot experimentation, and analysis of simulated attacker behaviour. It demonstrates how command classification, session tracking, deception responses, AI-assisted analysis, and dashboard visualisation can work together in a contained lab environment.
+
+
 
 ## ✅ System Status
 
