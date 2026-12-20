@@ -4,7 +4,7 @@ import os
 import threading
 from datetime import datetime
 
-from fake_filesystem import create_filesystem
+from fake_filesystem import File, create_filesystem
 from service_manager import ServiceManager
 
 HOME_DIR = "/home/ubuntu"
@@ -35,27 +35,40 @@ class SessionManager:
         self.command_lock = threading.RLock()
 
         # Generate session ID first to seed filesystem data generator
-        import uuid
-        session_id = str(uuid.uuid4())
+        self.session_id = str(uuid.uuid4())
+        self.attacker_ip = attacker_ip
+        self.start_time = datetime.now().isoformat()
+        self.end_time = None
+        self.is_active = True
 
         # Per-session dynamic filesystem (touch/mkdir/rm/mv/cp persist for
         # the life of this session only, never leaking into other sessions).
-        self.filesystem = create_filesystem(session_id)
+        self.filesystem = create_filesystem(self.session_id)
 
         # Per-session fake service state (nginx/mysql/redis/ssh/docker),
         # so `service <n> stop`, `systemctl status <n>`, `netstat`, and
         # `ss` all agree with each other for this attacker.
-        self.service_manager = ServiceManager()
-        self.services = self.service_manager
+        self.services = ServiceManager()
 
-        self.personality = {}
-        self.hostname = DEFAULT_HOSTNAME
-        self.username = DEFAULT_USERNAME
-        self.groups = list(DEFAULT_GROUPS)
-        self.home_dir = HOME_DIR
-        self.shell = "/bin/bash"
-        self.kernel_version = DEFAULT_KERNEL
-        self.environment = {}
+        self.cwd = HOME_DIR
+        self.command_history = []
+        self.attack_types = []
+        self.threat_score = 0
+        self.personality = None
+
+        # Dynamic per-attacker hostname: derived from the attacker's own
+        # IP so different attackers land on visibly different-looking
+        # hosts instead of everyone seeing the same static "web-prod-01"
+        # (falls back to the static default if no IP is available).
+        dynamic_hostname = (
+            f"node-{attacker_ip.split('.')[-1]}" if attacker_ip else DEFAULT_HOSTNAME
+        )
+
+        # Backend-facing caches: per-session storage for anything the AI
+        # backend supplies (dynamic file content, precomputed command
+        # responses, identity snapshots, service snapshots). Kept separate
+        # from `self.session` because it's write-through/cache semantics
+        # rather than session metadata.
         self.backend_cache = {
             "filesystem": {},
             "responses": {},
@@ -64,73 +77,22 @@ class SessionManager:
             "metadata": {
                 "session_id": self.session_id,
                 "attacker_ip": self.attacker_ip,
+                "cwd": self.cwd,
             },
         }
-
-        # Backend-facing caches: per-session storage for anything the AI
-        # backend supplies (dynamic file content, precomputed command
-        # responses, identity snapshots, service snapshots). Kept separate
-        # from `self.session` because it's write-through/cache semantics
-        # rather than session metadata.
-        self.backend_cache = {
-            "filesystem": {},
-            "responses": {},
-            "identity": {},
-            "services": {},
-            "metadata": {
-                "attacker_ip": attacker_ip,
-            },
-        }
-
-        # Dynamic per-attacker hostname: derived from the attacker's own
-        # IP so different attackers land on visibly different-looking
-        # hosts instead of everyone seeing the same static "web-prod-01"
-        # (falls back to the static default if no IP is available).
-        dynamic_hostname = (
-            f"node-{attacker_ip.split('.')[-1]}" if attacker_ip else DEFAULT_HOSTNAME
-        )
-
-        # Backend-facing caches: per-session storage for anything the AI
-        # backend supplies (dynamic file content, precomputed command
-        # responses, identity snapshots, service snapshots). Kept separate
-        # from `self.session` because it's write-through/cache semantics
-        # rather than session metadata.
-        self.backend_cache = {
-            "filesystem": {},
-            "responses": {},
-            "identity": {},
-            "services": {},
-            "metadata": {
-                "attacker_ip": attacker_ip,
-            },
-        }
-
-        # Dynamic per-attacker hostname: derived from the attacker's own
-        # IP so different attackers land on visibly different-looking
-        # hosts instead of everyone seeing the same static "web-prod-01"
-        # (falls back to the static default if no IP is available).
-        dynamic_hostname = (
-            f"node-{attacker_ip.split('.')[-1]}" if attacker_ip else DEFAULT_HOSTNAME
-        )
 
         self.session = {
-            "session_id": session_id,
-            "attacker_ip": attacker_ip,
-            "start_time": datetime.now().isoformat(),
-            "end_time": None,
+            "session_id": self.session_id,
+            "attacker_ip": self.attacker_ip,
+            "start_time": self.start_time,
+            "end_time": self.end_time,
             "cwd": self.cwd,
             "filesystem": self.filesystem,
             "backend_cache": self.backend_cache,
-            "hostname": self.hostname,
-            "username": self.username,
-            "groups": self.groups,
-            "personality": self.personality,
-            "environment": self.environment,
-            "service_manager": self.service_manager,
             "command_history": self.command_history,
             "attack_types": self.attack_types,
             "threat_score": self.threat_score,
-            "is_active": True,
+            "is_active": self.is_active,
             # Tracks the deception engine's rolling read on attacker intent
             # (recon / credential / malware) so responses can adapt across
             # a session rather than per-command in isolation.
@@ -157,7 +119,7 @@ class SessionManager:
             # Analyst/logging metadata only -- the AI backend's read on
             # what kind of attacker this is. Never surfaced in the
             # attacker-visible prompt or output.
-            "personality": None,
+            "personality": self.personality,
         }
 
         self._sync_environment()
@@ -216,9 +178,6 @@ class SessionManager:
     def get_hostname(self):
         return self.session["hostname"]
 
-    def get_hostname(self):
-        return self.session["hostname"]
-
     def get_filesystem(self):
         return self.filesystem
 
@@ -248,6 +207,7 @@ class SessionManager:
 
     def update_threat_score(self, score):
         self.session["threat_score"] += score
+        self.threat_score = self.session["threat_score"]
         self.save_active_session()
 
     # ------------------------------------------------------------------
@@ -258,6 +218,7 @@ class SessionManager:
     # ------------------------------------------------------------------
     def update_personality(self, personality_name=None):
         if personality_name:
+            self.personality = personality_name
             self.session["personality"] = personality_name
             self.save_active_session()
 
@@ -315,6 +276,7 @@ class SessionManager:
         if hostname:
             self.session["hostname"] = hostname
         if personality:
+            self.personality = personality
             self.session["personality"] = personality
 
         if username or hostname:
@@ -533,7 +495,7 @@ class SessionManager:
         if not self.filesystem.exists(path):
             self.filesystem.touch("/", path)
         node = self.filesystem.get_node(path)
-        if node is not None and hasattr(node, "content"):
+        if isinstance(node, File):
             node.content = content
             node.metadata.touch()
 
@@ -556,9 +518,10 @@ class SessionManager:
         if not self.is_active:
             return
         self.is_active = False
-        self.end_time = datetime.now().isoformat()
+        now = datetime.now().isoformat()
+        self.end_time = now
         self.session["is_active"] = False
-        self.session["end_time"] = datetime.now().isoformat()
+        self.session["end_time"] = now
 
         # Remove active session file
         script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -577,24 +540,21 @@ class SessionManager:
         script_dir = os.path.dirname(os.path.abspath(__file__))
         log_dir = os.path.join(script_dir, "logs")
         os.makedirs(log_dir, exist_ok=True)
+        end_time = self.end_time or datetime.now().isoformat()
         start = datetime.fromisoformat(self.start_time)
-        end = datetime.fromisoformat(self.end_time)
+        end = datetime.fromisoformat(end_time)
         duration = str(end - start)
 
         session_data = {
             "session_id": self.session_id,
             "ip": self.attacker_ip,
             "start_time": self.start_time,
-            "end_time": self.end_time,
-            "current_directory": self.cwd,
-            "hostname": self.hostname,
-            "username": self.username,
-            "groups": self.groups,
-            "personality": self.personality,
-            "environment": self.environment,
-            "commands": self.command_history,
-            "threat_score": self.threat_score,
-            "attack_types": self.attack_types,
+            "end_time": end_time,
+            "current_directory": self.session["cwd"],
+            "environment": self.session["environment"],
+            "commands": self.session["command_history"],
+            "threat_score": self.session["threat_score"],
+            "attack_types": self.session["attack_types"],
             "attacker_profile": self.session["attacker_profile"],
             "session_duration": duration,
             # identity is part of the permanent record too, so if it
