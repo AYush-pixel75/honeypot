@@ -1,0 +1,7 @@
+{
+  "extraPaths": [
+    "./honey-main/honey_ai",
+    "./honey-main/honey_honey"
+  ]
+}
+
